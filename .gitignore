@@ -1,0 +1,24 @@
+# Entorno virtual (se recrea con: python -m venv .fastapi && pip install -r requirements.txt)
+.fastapi/
+.venv/
+venv/
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Base de datos local: se crea sola al iniciar la app
+foodplease.db
+
+# Secretos / configuracion local
+.env
+
+# Editor / sistema
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Documentos de la tarea (no se publican)
+*.docx
