@@ -22,3 +22,7 @@ Thumbs.db
 
 # Documentos de la tarea (no se publican)
 *.docx
+
+# Mockups (Node)
+node_modules/
+dist/

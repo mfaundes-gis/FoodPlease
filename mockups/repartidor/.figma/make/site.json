@@ -1,0 +1,10 @@
+{
+  "description": "Permite a clientes en Chile explorar menús, pedir comida a domicilio, pagar y seguir sus pedidos con precios en pesos chilenos.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

@@ -80,6 +80,43 @@ Prototype only: clickable navigation between screens, no real logic.
 
 ---
 
+## D. Refinamientos de pulido (repartidor y local)
+
+Un solo prompt por app, para ordenar espaciado, alineación y jerarquía sin tocar el contenido. Si algo te molesta en particular, agrega al final una línea `Specifically: ...` (por ejemplo, `Specifically: the bottom sheet overlaps the bottom navigation on the active order screen.`).
+
+### D1 · Repartidor
+
+```
+Refine only the visual polish of this courier app. Keep all screens, content, flow, colors and brand identity exactly as they are; do not add or remove screens or features.
+
+Fix and unify:
+- spacing and alignment on an 8px grid: the same 20px side margins on every screen and consistent gaps between blocks
+- one typography scale: screen titles 24px bold, section titles 16px semibold, body 14px, secondary text 12px; no text cut off, overlapping or wrapping badly
+- buttons: a single primary style (filled burgundy #7A1F2B, white text, 56px high, 16px radius) and a single secondary style (outlined); only one primary action per screen
+- cards and bottom sheets: the same corner radius, subtle shadow and padding
+- map screens: floating controls must not cover the main content, and the bottom sheet must not overlap the bottom navigation
+- bottom navigation identical on every screen, with the active tab clearly highlighted
+- one icon set at a consistent size (24px) and tap targets of at least 48px
+- readable contrast on map overlays and on the burgundy buttons
+```
+
+### D2 · Panel del local
+
+```
+Refine only the visual polish of this restaurant dashboard. Keep all screens, content, flow, colors and brand identity exactly as they are; do not add or remove screens or features.
+
+Fix and unify:
+- 8px grid: consistent sidebar width, page padding (32px) and gaps between sections; the page title and its main action button aligned on the same row
+- orders board: three columns of equal width with aligned tops; order cards with the same internal structure (order number, time, items, total, actions); the new order highlighted with a burgundy border instead of a different layout
+- menu table: header row with a light background, consistent row height (56px), text columns aligned left and prices aligned right, toggles and action icons vertically centered, "Agotado" shown as a small grey chip
+- product form side panel: labels above the fields, equal field heights, consistent spacing; "Guardar" as the only primary button and "Cancelar" as secondary
+- typography scale: page titles 24px, section titles 16px, table and body text 14px, secondary text 12px; no text cut off or overlapping
+- active sidebar item clearly highlighted; consistent icons (20px)
+- accessible contrast on all text and buttons
+```
+
+---
+
 ## Ajustes finos (si algo cambia sin que lo pidas)
 
 ```
