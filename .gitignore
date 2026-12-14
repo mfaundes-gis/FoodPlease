@@ -26,3 +26,4 @@ Thumbs.db
 # Mockups (Node)
 node_modules/
 dist/
+*.db-journal

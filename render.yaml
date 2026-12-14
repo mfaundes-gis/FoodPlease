@@ -1,0 +1,17 @@
+# Blueprint de Render para desplegar la API de FoodPlease.
+# Render > New > Blueprint > elegir este repositorio.
+services:
+  - type: web
+    name: foodplease-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      # Dominios autorizados a llamar la API desde el navegador (separados por coma).
+      # Despues del primer deploy, reemplazar "*" por la URL de Vercel.
+      - key: CORS_ORIGINS
+        value: "*"

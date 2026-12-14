@@ -1,4 +1,4 @@
-# FoodPlease API – CRUD del menú (APTC106 · Semana 6)
+# FoodPlease (APTC106) · API FastAPI + app del cliente
 
 API REST con **FastAPI + SQLite (SQLAlchemy)**. Toma la estructura del ejemplo de clases
 (`Unidad 2/fastapi/main.py`, CRUD de items en MongoDB) y la adapta al menú de FoodPlease.
@@ -9,11 +9,17 @@ API REST con **FastAPI + SQLite (SQLAlchemy)**. Toma la estructura del ejemplo d
 FoodPlease/
 ├── app/
 │   ├── database.py   # conexión a SQLite y get_db (una sesión por petición)
-│   ├── models.py     # TABLAS (SQLAlchemy): categories, products
+│   ├── models.py     # TABLAS (SQLAlchemy): categories, products, users, orders, order_items
 │   ├── schemas.py    # DATOS que entran/salen de la API (Pydantic)
+│   ├── security.py   # hash de contraseñas y tokens de sesión
+│   ├── seed.py       # menú de ejemplo que se carga si la base está vacía
 │   └── main.py       # app y endpoints
-├── tests/test_products.py   # pruebas (BD en memoria)
-├── foodplease.db            # se crea sola al iniciar
+├── tests/            # pruebas (BD en memoria): productos, usuarios y pedidos
+├── cliente-app/      # S11: app del cliente (React + Vite + Capacitor), conectada a la API
+├── mockups/          # S9: código exportado de Figma Make (cliente, repartidor y local)
+├── docs/mockups/     # S9: prompts de Figma Make y capturas
+├── render.yaml       # S11: despliegue de la API en Render
+├── foodplease.db     # se crea sola al iniciar
 └── requirements.txt
 ```
 
@@ -28,7 +34,7 @@ fastapi dev app/main.py        # o: uvicorn app.main:app --reload
 Abrir http://127.0.0.1:8000/docs → endpoint → *Try it out* → *Execute*.
 Orden sugerido: crear una categoría (`POST /categories`) y luego productos.
 
-Pruebas: `pip install pytest` y `python -m pytest -v`
+Pruebas: `pip install pytest` y `python -m pytest -v` (5 pruebas: CRUD, validaciones, usuarios y flujo completo de pedido)
 
 ## Endpoints
 
@@ -41,6 +47,28 @@ Pruebas: `pip install pytest` y `python -m pytest -v`
 | PUT | `/products/{id}` | Reemplazar |
 | PATCH | `/products/{id}/availability` | Marcar disponible / agotado |
 | DELETE | `/products/{id}` | Eliminar |
+| POST | `/auth/register` · `/auth/login` | Crear cuenta / iniciar sesión (devuelve un token) |
+| GET | `/auth/me` | Datos del usuario con sesión |
+| POST | `/orders` | Crear pedido (requiere sesión; rechaza productos agotados; genera código de entrega) |
+| GET | `/orders` · `/orders/{id}` | Pedidos del usuario / detalle |
+| PATCH | `/orders/{id}/status` | Avanzar el estado: received → preparing → ready → on_the_way → delivered |
+| POST | `/orders/{id}/rating` | Evaluar un pedido entregado (1 a 5) |
+
+El token se envía como `Authorization: Bearer <token>`; en `/docs` se usa con el botón **Authorize**.
+Al iniciar con la base vacía se carga el menú de ejemplo (`app/seed.py`).
+
+## Despliegue en la nube (S11)
+
+**API en Render**
+
+1. render.com > New > **Blueprint** > elegir este repositorio (usa `render.yaml`).
+2. Esperar el deploy y abrir `https://<tu-servicio>.onrender.com/docs`.
+3. Variable `CORS_ORIGINS`: reemplazar `*` por la URL de Vercel cuando exista.
+
+**App web en Vercel** (ver `cliente-app/README.md`): Root Directory `cliente-app` y variable
+`VITE_API_URL` con la URL de Render.
+
+Nota: en el plan gratuito SQLite se reinicia con cada deploy; el menú se recarga solo, los usuarios y pedidos no.
 
 ## Conceptos de FastAPI para estudiar (aparecen en el código)
 
@@ -60,5 +88,5 @@ Pruebas: `pip install pytest` y `python -m pytest -v`
 
 - Mover rutas a `app/routers/products.py` con `APIRouter`.
 - Tabla `locales` y relaciones (`relationship`).
-- Autenticación con roles.
+- Autenticación con roles (hoy cualquiera puede avanzar el estado de un pedido).
 - Migraciones con Alembic y PostgreSQL.

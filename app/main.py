@@ -1,29 +1,84 @@
 
 # API REST (CRUD) del menu de un local para FoodPlease.
 
+import os
+import secrets
+from contextlib import asynccontextmanager
 from typing import List, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.database import Base, engine, get_db
-from app.models import Category, Product
+from app.database import Base, SessionLocal, engine, get_db
+from app.models import Category, Order, OrderItem, Product, User
 from app.schemas import (
+    AuthOut,
     CategoryCreate,
     CategoryOut,
+    OrderCreate,
+    OrderOut,
+    OrderRating,
+    OrderStatusUpdate,
     ProductAvailability,
     ProductCreate,
     ProductOut,
+    UserLogin,
+    UserOut,
+    UserRegister,
 )
+from app.security import hash_password, new_token, verify_password
+from app.seed import seed_menu
 
 Base.metadata.create_all(bind=engine)
 
+DELIVERY_FEE = 1290  # envio fijo (CLP)
+SERVICE_FEE = 410    # tarifa de servicio fija (CLP)
+# Orden en que avanza un pedido (igual que el stepper de la app)
+STATUS_FLOW = ["received", "preparing", "ready", "on_the_way", "delivered"]
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Se ejecuta al iniciar: carga el menu de ejemplo si la base esta vacia."""
+    with SessionLocal() as db:
+        seed_menu(db)
+    yield
+
+
 app = FastAPI(
     title="FoodPlease API",
-    description="API para gestionar el menu de un local (CRUD de productos).",
-    version="0.2.0",
+    description="API de FoodPlease: menu (CRUD), usuarios y pedidos.",
+    version="0.3.0",
+    lifespan=lifespan,
 )
+
+# CORS: permite que la app web (otro dominio) llame a la API desde el navegador.
+# En produccion se limita con CORS_ORIGINS="https://mi-app.vercel.app"
+origins = os.getenv("CORS_ORIGINS", "*").split(",")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+bearer = HTTPBearer(auto_error=False)
+
+
+def get_current_user(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer),
+    db: Session = Depends(get_db),
+) -> User:
+    """Dependencia: obtiene al usuario desde el token. Si no es valido -> 401."""
+    if credentials is None:
+        raise HTTPException(status_code=401, detail="Debes iniciar sesion")
+    user = db.scalar(select(User).where(User.token == credentials.credentials))
+    if user is None:
+        raise HTTPException(status_code=401, detail="Sesion invalida")
+    return user
 
 def get_product_or_404(product_id: int, db: Session) -> Product:
     """Busca un producto por id; si no existe responde 404."""
@@ -132,3 +187,113 @@ def delete_product(product_id: int, db: Session = Depends(get_db)):
     db.delete(product)
     db.commit()
     return None
+
+
+# ------------------------------ Usuarios ------------------------------
+@app.post("/auth/register", response_model=AuthOut, status_code=201, tags=["usuarios"])
+def register(data: UserRegister, db: Session = Depends(get_db)):
+    email = data.email.lower()
+    if db.scalar(select(User).where(User.email == email)):
+        raise HTTPException(status_code=409, detail="Ya existe una cuenta con ese correo")
+    user = User(name=data.name, email=email, phone=data.phone,
+                password_hash=hash_password(data.password), token=new_token())
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return AuthOut(token=user.token, user=user)
+
+
+@app.post("/auth/login", response_model=AuthOut, tags=["usuarios"])
+def login(data: UserLogin, db: Session = Depends(get_db)):
+    user = db.scalar(select(User).where(User.email == data.email.lower()))
+    if user is None or not verify_password(data.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Correo o contrasena incorrectos")
+    user.token = new_token()  # cada login crea una sesion nueva
+    db.commit()
+    return AuthOut(token=user.token, user=user)
+
+
+@app.get("/auth/me", response_model=UserOut, tags=["usuarios"])
+def me(user: User = Depends(get_current_user)):
+    return user
+
+
+# ------------------------------- Pedidos -------------------------------
+def get_order_or_404(order_id: int, db: Session) -> Order:
+    order = db.get(Order, order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado")
+    return order
+
+
+def get_own_order(order_id: int, user: User, db: Session) -> Order:
+    """El cliente solo puede ver sus propios pedidos."""
+    order = get_order_or_404(order_id, db)
+    if order.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Pedido no encontrado")
+    return order
+
+
+@app.post("/orders", response_model=OrderOut, status_code=201, tags=["pedidos"])
+def create_order(data: OrderCreate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    items = []
+    subtotal = 0
+    for line in data.items:
+        product = db.get(Product, line.product_id)
+        if product is None:
+            raise HTTPException(status_code=400, detail=f"El producto {line.product_id} no existe")
+        if not product.available:
+            # Regla de S3: el cliente no puede pedir productos agotados
+            raise HTTPException(status_code=400, detail=f"{product.name} esta agotado")
+        subtotal += product.price * line.quantity
+        items.append(OrderItem(product_id=product.id, name=product.name,
+                               unit_price=product.price, quantity=line.quantity))
+    order = Order(
+        user_id=user.id, address=data.address, note=data.note,
+        subtotal=subtotal, delivery_fee=DELIVERY_FEE, service_fee=SERVICE_FEE,
+        total=subtotal + DELIVERY_FEE + SERVICE_FEE,
+        delivery_code=f"{secrets.randbelow(10000):04d}",
+        items=items,
+    )
+    db.add(order)
+    db.commit()
+    db.refresh(order)
+    return order
+
+
+@app.get("/orders", response_model=List[OrderOut], tags=["pedidos"])
+def list_my_orders(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    query = select(Order).where(Order.user_id == user.id).order_by(Order.id.desc())
+    return db.scalars(query).all()
+
+
+@app.get("/orders/{order_id}", response_model=OrderOut, tags=["pedidos"])
+def get_order(order_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return get_own_order(order_id, user, db)
+
+
+@app.patch("/orders/{order_id}/status", response_model=OrderOut, tags=["pedidos"])
+def change_order_status(order_id: int, data: OrderStatusUpdate, db: Session = Depends(get_db)):
+    """Lo usaran el panel del local y la app del repartidor (hoy, el boton demo de la app)."""
+    order = get_order_or_404(order_id, db)
+    if data.status not in STATUS_FLOW:
+        raise HTTPException(status_code=422, detail=f"Estado invalido. Opciones: {STATUS_FLOW}")
+    # Solo se permite avanzar al estado siguiente, sin saltos ni retrocesos
+    if STATUS_FLOW.index(data.status) != STATUS_FLOW.index(order.status) + 1:
+        raise HTTPException(status_code=400, detail="El pedido solo puede avanzar al estado siguiente")
+    order.status = data.status
+    db.commit()
+    db.refresh(order)
+    return order
+
+
+@app.post("/orders/{order_id}/rating", response_model=OrderOut, tags=["pedidos"])
+def rate_order(order_id: int, data: OrderRating, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    order = get_own_order(order_id, user, db)
+    if order.status != "delivered":
+        raise HTTPException(status_code=400, detail="Solo se pueden evaluar pedidos entregados")
+    order.rating = data.rating
+    order.rating_comment = data.comment
+    db.commit()
+    db.refresh(order)
+    return order

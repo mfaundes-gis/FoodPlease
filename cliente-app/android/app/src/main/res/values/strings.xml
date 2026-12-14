@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">FoodPlease</string>
+    <string name="title_activity_main">FoodPlease</string>
+    <string name="package_name">cl.foodplease.cliente</string>
+    <string name="custom_url_scheme">cl.foodplease.cliente</string>
+</resources>
