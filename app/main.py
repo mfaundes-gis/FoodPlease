@@ -273,9 +273,10 @@ def get_order(order_id: int, user: User = Depends(get_current_user), db: Session
 
 
 @app.patch("/orders/{order_id}/status", response_model=OrderOut, tags=["pedidos"])
-def change_order_status(order_id: int, data: OrderStatusUpdate, db: Session = Depends(get_db)):
-    """Lo usaran el panel del local y la app del repartidor (hoy, el boton demo de la app)."""
-    order = get_order_or_404(order_id, db)
+def change_order_status(order_id: int, data: OrderStatusUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Hoy lo usa el boton demo de la app: solo el dueno del pedido puede avanzarlo.
+    Cuando existan el panel del local y la app del repartidor, se les dara un rol propio."""
+    order = get_own_order(order_id, user, db)
     if data.status not in STATUS_FLOW:
         raise HTTPException(status_code=422, detail=f"Estado invalido. Opciones: {STATUS_FLOW}")
     # Solo se permite avanzar al estado siguiente, sin saltos ni retrocesos

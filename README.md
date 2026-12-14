@@ -34,7 +34,7 @@ fastapi dev app/main.py        # o: uvicorn app.main:app --reload
 Abrir http://127.0.0.1:8000/docs → endpoint → *Try it out* → *Execute*.
 Orden sugerido: crear una categoría (`POST /categories`) y luego productos.
 
-Pruebas: `pip install pytest` y `python -m pytest -v` (5 pruebas: CRUD, validaciones, usuarios y flujo completo de pedido)
+Pruebas: `pip install pytest` y `python -m pytest -v` (6 pruebas: CRUD, validaciones, usuarios, flujo completo de pedido y permisos)
 
 ## Endpoints
 
@@ -51,7 +51,7 @@ Pruebas: `pip install pytest` y `python -m pytest -v` (5 pruebas: CRUD, validaci
 | GET | `/auth/me` | Datos del usuario con sesión |
 | POST | `/orders` | Crear pedido (requiere sesión; rechaza productos agotados; genera código de entrega) |
 | GET | `/orders` · `/orders/{id}` | Pedidos del usuario / detalle |
-| PATCH | `/orders/{id}/status` | Avanzar el estado: received → preparing → ready → on_the_way → delivered |
+| PATCH | `/orders/{id}/status` | Avanzar el estado (requiere sesión, solo el dueño): received → preparing → ready → on_the_way → delivered |
 | POST | `/orders/{id}/rating` | Evaluar un pedido entregado (1 a 5) |
 
 El token se envía como `Authorization: Bearer <token>`; en `/docs` se usa con el botón **Authorize**.
@@ -88,5 +88,5 @@ Nota: en el plan gratuito SQLite se reinicia con cada deploy; el menú se recarg
 
 - Mover rutas a `app/routers/products.py` con `APIRouter`.
 - Tabla `locales` y relaciones (`relationship`).
-- Autenticación con roles (hoy cualquiera puede avanzar el estado de un pedido).
+- Autenticación con roles: hoy solo el dueño avanza su pedido (botón demo) y crear/editar/borrar productos y categorías no pide sesión; falta un rol de local/repartidor.
 - Migraciones con Alembic y PostgreSQL.
