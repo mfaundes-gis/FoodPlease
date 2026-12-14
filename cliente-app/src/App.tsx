@@ -1,5 +1,8 @@
+import { createPortal } from "react-dom";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, getToken, setToken, type Category, type Order, type Product, type User } from "./api";
+import LocalPanel from "./LocalPanel";
+import { STATUS_LABEL, clp, hhmm, statusIndex, toDate } from "./status";
 
 type Screen =
   | "login"
@@ -68,8 +71,7 @@ function Icon({ name, size = 22, fill = "none" }: { name: IconName; size?: numbe
 // ---------------------------------------------------------------------------
 // Datos auxiliares y estado compartido
 // ---------------------------------------------------------------------------
-const clp = (n: number) => "$" + n.toLocaleString("es-CL");
-const ADDRESS = "Av. Providencia 1234";
+const ADDRESS_KEY = "foodplease_address";
 const DELIVERY_FEE = 1290; // mismos valores que la API
 const SERVICE_FEE = 410;
 
@@ -80,8 +82,6 @@ const crops: Record<string, string> = {
 };
 const cropOf = (name: string) => crops[name] ?? "50% 50%";
 
-const STATUS_FLOW = ["received", "preparing", "ready", "on_the_way", "delivered"];
-const STATUS_LABEL = ["Recibido", "En preparación", "Listo", "En camino", "Entregado"];
 const STATUS_TEXT = [
   "Recibimos tu pedido y lo enviamos al local.",
   "Don Tito ya está preparando tu pedido.",
@@ -89,17 +89,25 @@ const STATUS_TEXT = [
   "Tu pedido va en camino a tu dirección.",
   "¡Tu pedido fue entregado! Buen provecho.",
 ];
-const statusIndex = (status: string) => Math.max(0, STATUS_FLOW.indexOf(status));
-// La API entrega la fecha en UTC sin zona; se agrega "Z" para interpretarla bien.
-const toDate = (iso: string) => new Date(iso.endsWith("Z") ? iso : iso + "Z");
-const hhmm = (d: Date) => d.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit", hour12: false });
+
+/** true mientras el dispositivo tenga red (eventos online/offline del navegador). */
+function useOnline() {
+  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine));
+  useEffect(() => {
+    const on = () => setOnline(true), off = () => setOnline(false);
+    window.addEventListener("online", on);
+    window.addEventListener("offline", off);
+    return () => { window.removeEventListener("online", on); window.removeEventListener("offline", off); };
+  }, []);
+  return online;
+}
 
 type CartLine = { product: Product; qty: number };
 
 type AppCtx = {
   go: (screen: Screen) => void;
   user: User | null;
-  authenticate: (token: string, user: User) => void;
+  authenticate: (token: string, user: User, remember?: boolean) => void;
   logout: () => void;
   products: Product[];
   categories: Category[];
@@ -111,6 +119,10 @@ type AppCtx = {
   clearCart: () => void;
   cartNote: string;
   setCartNote: (note: string) => void;
+  cartNotice: string;
+  clearCartNotice: () => void;
+  address: string;
+  saveAddress: (address: string) => void;
   selected: Product | null;
   openProduct: (product: Product) => void;
   categoryId: number | null;
@@ -191,6 +203,7 @@ function Login() {
   const { go, authenticate } = useApp();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [remember, setRemember] = useState(true);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -199,7 +212,7 @@ function Login() {
     setBusy(true); setError("");
     try {
       const auth = await api.login(email, password);
-      authenticate(auth.token, auth.user);
+      authenticate(auth.token, auth.user, remember);
     } catch (e) { setError((e as Error).message); }
     setBusy(false);
   };
@@ -219,7 +232,10 @@ function Login() {
         <p className="muted">Comida rica, cerca de ti y sin vueltas.</p>
         <label>Correo electrónico<input placeholder="tu@correo.cl" type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
         <label>Contraseña<input placeholder="Ingresa tu contraseña" type="password" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} /></label>
-        <button className="forgot">¿Olvidaste tu contraseña?</button>
+        <div className="login-options">
+          <label className="checkbox remember"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> <span>Recordarme</span></label>
+          <button className="forgot">¿Olvidaste tu contraseña?</button>
+        </div>
         <ErrorText>{error}</ErrorText>
         <Button onClick={submit} disabled={busy}>{busy ? "Ingresando..." : "Iniciar sesión"}</Button>
         <p className="auth-switch">¿Aún no tienes cuenta? <button onClick={() => go("signup")}>Crear cuenta</button></p>
@@ -270,17 +286,62 @@ function initials(name: string) {
   return name.split(" ").filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
 }
 
+/** Hoja para escribir la direccion de entrega o tomarla del GPS del dispositivo. */
+function AddressSheet({ onClose }: { onClose: () => void }) {
+  const { address, saveAddress } = useApp();
+  const [value, setValue] = useState(address);
+  const [error, setError] = useState("");
+  const [locating, setLocating] = useState(false);
+
+  const useGps = () => {
+    if (!("geolocation" in navigator)) { setError("Este dispositivo no permite obtener la ubicación."); return; }
+    setLocating(true); setError("");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        // Sin servicio de mapas no se traduce a calle: se guardan las coordenadas y se pide la referencia.
+        setValue(`Mi ubicación (${pos.coords.latitude.toFixed(5)}, ${pos.coords.longitude.toFixed(5)}) · `);
+        setLocating(false);
+      },
+      () => { setError("No pudimos obtener tu ubicación. Revisa el permiso de ubicación o escríbela."); setLocating(false); },
+      { timeout: 10000 },
+    );
+  };
+  const save = () => {
+    const clean = value.trim();
+    if (clean.length < 5) { setError("Escribe una dirección de al menos 5 caracteres."); return; }
+    saveAddress(clean);
+    onClose();
+  };
+
+  // Portal al marco del telefono: asi la hoja queda por encima de la barra de navegacion.
+  const host = document.querySelector(".phone") ?? document.body;
+  return createPortal(
+    <div className="sheet-backdrop" onClick={onClose}>
+      <div className="sheet" role="dialog" aria-label="Dirección de entrega" onClick={(e) => e.stopPropagation()}>
+        <div className="handle" />
+        <h2>¿Dónde te lo llevamos?</h2>
+        <label>Dirección de entrega<input autoFocus placeholder="Ej. Av. Providencia 1234, depto. 502" value={value} maxLength={200} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === "Enter" && save()} /></label>
+        <button className="gps-button" onClick={useGps} disabled={locating}><Icon name="location" size={18} /> {locating ? "Buscando tu ubicación..." : "Usar mi ubicación actual"}</button>
+        <ErrorText>{error}</ErrorText>
+        <Button onClick={save}>Guardar dirección</Button>
+      </div>
+    </div>,
+    host,
+  );
+}
+
 function Home() {
-  const { go, user, categories, setCategoryId } = useApp();
+  const { go, user, categories, setCategoryId, address } = useApp();
   const [chip, setChip] = useState<number | null>(null);
+  const [editing, setEditing] = useState(false);
   const first = user?.name.split(" ")[0] ?? "";
   const pick = (id: number) => { setChip(id); setCategoryId(id); go("menu"); };
   return (
     <main className="screen-content home">
       <div className="home-top">
-        <button className="address">
+        <button className="address" onClick={() => setEditing(true)}>
           <span className="pin"><Icon name="pin" size={19} /></span>
-          <span><small>ENTREGAR EN</small><strong>{ADDRESS}</strong><em>Ubicación sugerida por GPS</em></span>
+          <span><small>ENTREGAR EN</small><strong>{address || "Agrega tu dirección"}</strong><em>{address ? "Toca para cambiarla" : "Escríbela o usa tu ubicación"}</em></span>
           <Icon name="chevron" size={18} />
         </button>
         <button className="avatar" onClick={() => go("profile")}>{user ? initials(user.name) : ""}</button>
@@ -304,6 +365,7 @@ function Home() {
         </div>
         <div className="restaurant-meta"><span><Icon name="clock" size={15} /> 20–30 min</span><span>Envío {clp(DELIVERY_FEE)}</span></div>
       </button>
+      {editing && <AddressSheet onClose={() => setEditing(false)} />}
     </main>
   );
 }
@@ -407,14 +469,28 @@ function Detail() {
   );
 }
 
+function CartNotice() {
+  const { cartNotice, clearCartNotice } = useApp();
+  if (!cartNotice) return null;
+  return (
+    <div className="notice cart-notice" role="alert">
+      <Icon name="help" size={20} /><p><strong>Actualizamos tu carrito.</strong><br />{cartNotice}</p>
+      <button aria-label="Cerrar aviso" onClick={clearCartNotice}>×</button>
+    </div>
+  );
+}
+
 function Cart() {
-  const { go, cart, changeQty, cartNote, setCartNote } = useApp();
+  const { go, cart, changeQty, cartNote, setCartNote, reloadMenu } = useApp();
+  // Al abrir el carrito se vuelve a consultar el menu: si algo se agoto, se saca y se avisa.
+  useEffect(() => { reloadMenu(); }, [reloadMenu]);
   const subtotal = cart.reduce((sum, l) => sum + l.product.price * l.qty, 0);
   const total = subtotal + DELIVERY_FEE + SERVICE_FEE;
   if (cart.length === 0) {
     return (
       <div className="screen-content cart-page">
         <h1>Tu carrito</h1>
+        <CartNotice />
         <p className="empty-state">Tu carrito está vacío. ¡Agrega algo rico!</p>
         <Button onClick={() => go("menu")}>Ver el menú</Button>
       </div>
@@ -423,6 +499,7 @@ function Cart() {
   return (
     <div className="screen-content cart-page">
       <h1>Tu carrito</h1>
+      <CartNotice />
       <p className="restaurant-label">La Picada de Don Tito</p>
       {cart.map(({ product, qty }) => (
         <div className="cart-item" key={product.id}>
@@ -443,22 +520,29 @@ function Cart() {
 }
 
 function Checkout() {
-  const { go, cart, cartNote, clearCart, openOrder } = useApp();
+  const { go, cart, cartNote, clearCart, openOrder, address, reloadMenu } = useApp();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
   const subtotal = cart.reduce((sum, l) => sum + l.product.price * l.qty, 0);
   const total = subtotal + DELIVERY_FEE + SERVICE_FEE;
 
   const pay = async () => {
+    if (!address) { setError("Agrega una dirección de entrega antes de pagar."); setEditing(true); return; }
     setBusy(true); setError("");
     try {
       const order = await api.createOrder({
         items: cart.map((l) => ({ product_id: l.product.id, quantity: l.qty })),
-        address: ADDRESS, note: cartNote,
+        address, note: cartNote,
       });
       clearCart();
       openOrder(order.id, "tracking");
-    } catch (e) { setError((e as Error).message); }
+    } catch (e) {
+      const message = (e as Error).message;
+      // Un producto se agoto mientras el cliente pagaba: se actualiza el carrito y se vuelve a el.
+      if (message.includes("agotado")) { reloadMenu(); setBusy(false); go("cart"); return; }
+      setError(message);
+    }
     setBusy(false);
   };
 
@@ -466,7 +550,7 @@ function Checkout() {
     <div className="screen no-nav checkout-page">
       <Header title="Confirmar pedido" onBack={() => go("cart")} />
       <main className="padded">
-        <section className="checkout-section"><div className="section-title"><span className="soft-icon"><Icon name="pin" size={20} /></span><div><small>DIRECCIÓN DE ENTREGA</small><h3>{ADDRESS}</h3><p>Depto. 502, Providencia</p></div><button>Cambiar</button></div></section>
+        <section className="checkout-section"><div className="section-title"><span className="soft-icon"><Icon name="pin" size={20} /></span><div><small>DIRECCIÓN DE ENTREGA</small><h3>{address || "Sin dirección"}</h3><p>{address ? "Revisa que esté completa" : "Agrégala para poder pagar"}</p></div><button onClick={() => setEditing(true)}>{address ? "Cambiar" : "Agregar"}</button></div></section>
         <section className="checkout-section"><div className="section-title"><span className="soft-icon"><Icon name="clock" size={20} /></span><div><small>TIEMPO ESTIMADO</small><h3>20–30 minutos</h3><p>Entrega lo antes posible</p></div></div></section>
         <h2>Método de pago</h2>
         <button className="payment selected"><span className="card-brand">VISA</span><span><strong>•••• 4242</strong><small>Pago simulado (prototipo)</small></span><i><Icon name="check" size={14} /></i></button>
@@ -474,6 +558,7 @@ function Checkout() {
         <div className="summary compact"><div><span>Productos</span><span>{clp(subtotal)}</span></div><div><span>Envío y servicio</span><span>{clp(DELIVERY_FEE + SERVICE_FEE)}</span></div><hr/><div className="total"><strong>Total</strong><strong>{clp(total)}</strong></div></div>
         <ErrorText>{error}</ErrorText>
       </main>
+      {editing && <AddressSheet onClose={() => setEditing(false)} />}
       <div className="bottom-cta"><Button onClick={pay} disabled={busy || cart.length === 0}>{busy ? "Enviando pedido..." : `Pagar ${clp(total)}`}</Button></div>
     </div>
   );
@@ -481,21 +566,12 @@ function Checkout() {
 
 function Tracking() {
   const { go, orderId } = useApp();
-  const { order, setOrder, error } = useOrder(orderId, true);
-  const [advancing, setAdvancing] = useState(false);
-  const [advanceError, setAdvanceError] = useState("");
+  const { order, error } = useOrder(orderId, true);
   if (!order) return <div className="screen no-nav tracking-page"><Header title="Pedido" onBack={() => go("orders")} /><p className="empty-state">{error || "Cargando pedido..."}</p></div>;
 
   const current = statusIndex(order.status);
   const start = toDate(order.created_at);
   const eta = `${hhmm(new Date(start.getTime() + 20 * 60000))} – ${hhmm(new Date(start.getTime() + 30 * 60000))}`;
-
-  // Boton de demostracion: simula lo que haran el panel del local y la app del repartidor.
-  const advance = async () => {
-    setAdvancing(true); setAdvanceError("");
-    try { setOrder(await api.advanceOrder(order.id, STATUS_FLOW[current + 1])); } catch (e) { setAdvanceError((e as Error).message); }
-    setAdvancing(false);
-  };
 
   return (
     <div className="screen no-nav tracking-page">
@@ -514,8 +590,7 @@ function Tracking() {
           {STATUS_LABEL.map((step, index) => <div className={index <= current && (index < current || current === 4) ? "done" : index === current ? "current" : ""} key={step}><span>{index < current || current === 4 ? <Icon name="check" size={13} /> : index + 1}</span><p>{step}</p></div>)}
         </div>
         <div className="order-update"><span className="soft-icon"><Icon name="clock" size={19} /></span><div><strong>{STATUS_LABEL[current]}</strong><p>{STATUS_TEXT[current]}</p></div><small>{hhmm(new Date())}</small></div>
-        <ErrorText>{advanceError}</ErrorText>
-        {current < 4 && <button className="demo-button" onClick={advance} disabled={advancing}>Avanzar estado (demo)</button>}
+        {current < 4 && <p className="hint live-hint">El local actualiza el estado desde su panel; esta pantalla se refresca sola.</p>}
         <Button onClick={() => go("code")}>Ver código de entrega</Button>
       </div>
     </div>
@@ -660,6 +735,9 @@ export default function App() {
   const [menuError, setMenuError] = useState("");
   const [cart, setCart] = useState<CartLine[]>([]);
   const [cartNote, setCartNote] = useState("");
+  const [cartNotice, setCartNotice] = useState("");
+  const [address, setAddress] = useState(() => { try { return localStorage.getItem(ADDRESS_KEY) ?? ""; } catch { return ""; } });
+  const online = useOnline();
   const [selected, setSelected] = useState<Product | null>(null);
   const [categoryId, setCategoryId] = useState<number | null>(null);
   const [orderId, setOrderId] = useState<number | null>(null);
@@ -668,6 +746,13 @@ export default function App() {
     Promise.all([api.products(), api.categories()])
       .then(([p, c]) => {
         setProducts(p);
+        // Sincroniza el carrito con el menu: saca lo agotado y actualiza precios.
+        setCart((current) => {
+          const fresh = new Map(p.map((x) => [x.id, x]));
+          const removed = current.filter((l) => !fresh.has(l.product.id)).map((l) => l.product.name);
+          if (removed.length) setCartNotice(`${removed.join(", ")} se ${removed.length > 1 ? "agotaron" : "agotó"} y lo sacamos de tu carrito.`);
+          return current.filter((l) => fresh.has(l.product.id)).map((l) => ({ ...l, product: fresh.get(l.product.id)! }));
+        });
         // Solo se muestran categorias que tengan productos disponibles, en el orden de creacion
         setCategories(c.filter((cat) => p.some((x) => x.category_id === cat.id)).sort((x, y) => x.id - y.id));
         setMenuError("");
@@ -681,13 +766,15 @@ export default function App() {
     api.me().then((u) => { setUser(u); setScreen("home"); }).catch(() => setToken(null)).finally(() => setBooting(false));
   }, []);
 
-  useEffect(() => { if (user) reloadMenu(); }, [user, reloadMenu]);
+  useEffect(() => { if (user && !user.is_staff) reloadMenu(); }, [user, reloadMenu]);
 
   const ctx: AppCtx = {
     go: setScreen, user, products, categories, menuError, reloadMenu, cart, cartNote, setCartNote,
+    cartNotice, clearCartNotice: () => setCartNotice(""), address,
+    saveAddress: (a) => { setAddress(a); try { localStorage.setItem(ADDRESS_KEY, a); } catch { /* sin almacenamiento */ } },
     selected, categoryId, setCategoryId, orderId,
-    authenticate: (token, u) => { setToken(token); setUser(u); setScreen("home"); },
-    logout: () => { setToken(null); setUser(null); setCart([]); setOrderId(null); setScreen("login"); },
+    authenticate: (token, u, remember = true) => { setToken(token, remember); setUser(u); setScreen("home"); },
+    logout: () => { setToken(null); setUser(null); setCart([]); setCartNotice(""); setOrderId(null); setScreen("login"); },
     addToCart: (product, qty) => setCart((c) => c.some((l) => l.product.id === product.id)
       ? c.map((l) => l.product.id === product.id ? { ...l, qty: Math.min(20, l.qty + qty) } : l)
       : [...c, { product, qty }]),
@@ -704,11 +791,14 @@ export default function App() {
     orders: <Orders />, profile: <Profile />,
   };
   const showNav = ["home", "search", "cart", "orders", "profile"].includes(screen);
+  // La cuenta del local no usa la app del cliente: abre su panel web.
+  if (user?.is_staff && !booting) return <LocalPanel user={user} onLogout={ctx.logout} offline={!online} />;
   return (
     <Ctx.Provider value={ctx}>
       <div className="app-shell">
         <div className="phone">
           <div className="status-bar"><span>{hhmm(new Date())}</span><div><i/><i/><b/></div></div>
+          {!online && <div className="offline-banner" role="status">Sin conexión. Revisa tu red; tu carrito se mantiene.</div>}
           <div className="app-viewport" key={screen}>{booting ? <p className="empty-state">Cargando...</p> : pages[screen]}</div>
           {showNav && !booting && <BottomNav screen={screen} />}
         </div>

@@ -34,7 +34,7 @@ fastapi dev app/main.py        # o: uvicorn app.main:app --reload
 Abrir http://127.0.0.1:8000/docs → endpoint → *Try it out* → *Execute*.
 Orden sugerido: crear una categoría (`POST /categories`) y luego productos.
 
-Pruebas: `pip install pytest` y `python -m pytest -v` (9 pruebas: CRUD, validaciones, usuarios, flujo completo de pedido y permisos)
+Pruebas: `pip install pytest` y `python -m pytest -v` (13 pruebas: CRUD, validaciones, usuarios, flujo completo de pedido, panel del local y permisos)
 
 ## Endpoints
 
@@ -51,13 +51,15 @@ Pruebas: `pip install pytest` y `python -m pytest -v` (9 pruebas: CRUD, validaci
 | GET | `/auth/me` | Datos del usuario con sesión |
 | POST | `/orders` | Crear pedido (requiere sesión; rechaza productos agotados; genera código de entrega) |
 | GET | `/orders` · `/orders/{id}` | Pedidos del usuario / detalle |
-| PATCH | `/orders/{id}/status` | Avanzar el estado (requiere sesión, solo el dueño): received → preparing → ready → on_the_way → delivered |
+| PATCH | `/orders/{id}/status` | Avanzar el estado (solo personal del local): received → preparing → ready → on_the_way → delivered |
+| GET | `/local/orders` | Panel del local: pedidos de todos los clientes, con filtro `?status=` (solo personal del local) |
 | POST | `/orders/{id}/rating` | Evaluar un pedido entregado (1 a 5) |
 
 El token se envía como `Authorization: Bearer <token>`; en `/docs` se usa con el botón **Authorize**.
 
-**Personal del local:** leer el menú es público, pero crearlo, editarlo o borrarlo exige una cuenta con
-`is_staff`. Esa cuenta no se obtiene registrándose: la API la crea al iniciar con las variables
+**Personal del local:** leer el menú es público, pero crearlo, editarlo o borrarlo, y avanzar el estado
+de los pedidos, exige una cuenta con `is_staff`. Al iniciar sesión con esa cuenta en la app se abre el
+**panel del local** (pedidos en columnas por estado y disponibilidad del menú) en vez de la app del cliente. Esa cuenta no se obtiene registrándose: la API la crea al iniciar con las variables
 `STAFF_EMAIL` y `STAFF_PASSWORD` (en local: `STAFF_EMAIL=... STAFF_PASSWORD=... fastapi dev app/main.py`).
 Si no están definidas, nadie puede modificar el menú por la API.
 Al iniciar con la base vacía se carga el menú de ejemplo (`app/seed.py`).
@@ -94,5 +96,5 @@ Nota: en el plan gratuito SQLite se reinicia con cada deploy; el menú se recarg
 
 - Mover rutas a `app/routers/products.py` con `APIRouter`.
 - Tabla `locales` y relaciones (`relationship`).
-- Roles: ya existe el personal del local (`is_staff`) para el menú; falta un rol de repartidor y que el local avance pedidos (hoy solo el dueño del pedido, con el botón demo).
+- Roles: el personal del local (`is_staff`) administra el menú y avanza los pedidos desde su panel; falta un rol de repartidor (hoy el local marca "En camino" y "Entregado").
 - Migraciones con Alembic y PostgreSQL.

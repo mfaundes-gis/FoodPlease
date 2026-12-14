@@ -66,6 +66,7 @@ class UserOut(BaseModel):
     name: str
     email: str
     phone: str
+    is_staff: bool = False  # True = cuenta del personal del local (la app abre el panel)
 
 
 class AuthOut(BaseModel):
@@ -81,6 +82,8 @@ class OrderItemIn(BaseModel):
 
 
 class OrderCreate(BaseModel):
+    # str_strip_whitespace: "   " queda vacio y no pasa min_length (direccion en blanco = 422)
+    model_config = ConfigDict(str_strip_whitespace=True)
     items: List[OrderItemIn] = Field(min_length=1)
     address: str = Field(min_length=1, max_length=200, examples=["Av. Providencia 1234"])
     note: str = Field(default="", max_length=300)
@@ -108,6 +111,11 @@ class OrderOut(BaseModel):
     rating: Optional[int] = None
     created_at: datetime
     items: List[OrderItemOut]
+
+
+class LocalOrderOut(OrderOut):
+    """Pedido visto desde el panel del local: incluye el nombre del cliente."""
+    customer_name: str
 
 
 class OrderStatusUpdate(BaseModel):

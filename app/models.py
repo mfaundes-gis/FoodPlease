@@ -58,6 +58,12 @@ class Order(Base):
     created_at = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))  # hora UTC
 
     items = relationship("OrderItem", back_populates="order", cascade="all, delete-orphan")
+    customer = relationship("User")
+
+    @property
+    def customer_name(self) -> str:
+        """Nombre de quien hizo el pedido (lo usa el panel del local)."""
+        return self.customer.name if self.customer else ""
 
 
 class OrderItem(Base):

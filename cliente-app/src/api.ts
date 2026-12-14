@@ -4,21 +4,28 @@ export const API_URL: string = (import.meta.env.VITE_API_URL ?? 'http://localhos
 
 export type Category = { id: number; name: string }
 export type Product = { id: number; name: string; description: string; price: number; available: boolean; category_id: number }
-export type User = { id: number; name: string; email: string; phone: string }
+export type User = { id: number; name: string; email: string; phone: string; is_staff: boolean }
 export type OrderItem = { product_id: number; name: string; unit_price: number; quantity: number }
 export type Order = {
   id: number; status: string; address: string; note: string
   subtotal: number; delivery_fee: number; service_fee: number; total: number
   delivery_code: string; rating: number | null; created_at: string; items: OrderItem[]
 }
+export type LocalOrder = Order & { customer_name: string }
 
 const TOKEN_KEY = 'foodplease_token'
 
+// "Recordarme": con la casilla marcada el token queda en localStorage (sobrevive al cerrar la app);
+// sin marcar, en sessionStorage (se borra al cerrar la pestaña o la app).
 export function getToken(): string | null {
-  try { return localStorage.getItem(TOKEN_KEY) } catch { return null }
+  try { return localStorage.getItem(TOKEN_KEY) ?? sessionStorage.getItem(TOKEN_KEY) } catch { return null }
 }
-export function setToken(token: string | null) {
-  try { token ? localStorage.setItem(TOKEN_KEY, token) : localStorage.removeItem(TOKEN_KEY) } catch { /* sin almacenamiento */ }
+export function setToken(token: string | null, remember = true) {
+  try {
+    localStorage.removeItem(TOKEN_KEY)
+    sessionStorage.removeItem(TOKEN_KEY)
+    if (token) (remember ? localStorage : sessionStorage).setItem(TOKEN_KEY, token)
+  } catch { /* sin almacenamiento */ }
 }
 
 async function request<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
@@ -62,8 +69,14 @@ export const api = {
     request<Order>('/orders', { method: 'POST', body: data }),
   orders: () => request<Order[]>('/orders'),
   order: (id: number) => request<Order>(`/orders/${id}`),
-  advanceOrder: (id: number, status: string) =>
-    request<Order>(`/orders/${id}/status`, { method: 'PATCH', body: { status } }),
   rateOrder: (id: number, rating: number, comment: string) =>
     request<Order>(`/orders/${id}/rating`, { method: 'POST', body: { rating, comment } }),
+
+  // Panel del local (solo cuentas del personal; la API responde 403 a los clientes)
+  localOrders: () => request<LocalOrder[]>('/local/orders'),
+  advanceOrder: (id: number, status: string) =>
+    request<Order>(`/orders/${id}/status`, { method: 'PATCH', body: { status } }),
+  allProducts: () => request<Product[]>('/products?limit=200'),
+  setAvailability: (id: number, available: boolean) =>
+    request<Product>(`/products/${id}/availability`, { method: 'PATCH', body: { available } }),
 }

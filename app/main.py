@@ -19,6 +19,7 @@ from app.schemas import (
     AuthOut,
     CategoryCreate,
     CategoryOut,
+    LocalOrderOut,
     OrderCreate,
     OrderOut,
     OrderRating,
@@ -115,9 +116,9 @@ def get_current_user(
     return user
 
 def require_staff(user: User = Depends(get_current_user)) -> User:
-    """Dependencia: solo el personal del local puede modificar el menu. Cliente -> 403."""
+    """Dependencia: solo el personal del local administra el menu y los pedidos. Cliente -> 403."""
     if not user.is_staff:
-        raise HTTPException(status_code=403, detail="Solo el personal del local puede modificar el menu")
+        raise HTTPException(status_code=403, detail="Solo el personal del local puede hacer esto")
     return user
 
 
@@ -319,11 +320,24 @@ def get_order(order_id: int, user: User = Depends(get_current_user), db: Session
     return get_own_order(order_id, user, db)
 
 
+@app.get("/local/orders", response_model=List[LocalOrderOut], tags=["panel del local"])
+def list_local_orders(
+    status: Optional[str] = Query(None, description="Filtra por estado (received, preparing, ...)"),
+    staff: User = Depends(require_staff),
+    db: Session = Depends(get_db),
+):
+    """Panel del local: pedidos de todos los clientes, del mas reciente al mas antiguo."""
+    query = select(Order).order_by(Order.id.desc())
+    if status:
+        query = query.where(Order.status == status)
+    return db.scalars(query).all()
+
+
 @app.patch("/orders/{order_id}/status", response_model=OrderOut, tags=["pedidos"])
-def change_order_status(order_id: int, data: OrderStatusUpdate, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """Hoy lo usa el boton demo de la app: solo el dueno del pedido puede avanzarlo.
-    Cuando existan el panel del local y la app del repartidor, se les dara un rol propio."""
-    order = get_own_order(order_id, user, db)
+def change_order_status(order_id: int, data: OrderStatusUpdate, staff: User = Depends(require_staff), db: Session = Depends(get_db)):
+    """Solo el personal del local avanza pedidos, desde su panel.
+    Los pasos "En camino" y "Entregado" los marca el local mientras no exista la app del repartidor."""
+    order = get_order_or_404(order_id, db)
     if data.status not in STATUS_FLOW:
         raise HTTPException(status_code=422, detail=f"Estado invalido. Opciones: {STATUS_FLOW}")
     # Solo se permite avanzar al estado siguiente, sin saltos ni retrocesos

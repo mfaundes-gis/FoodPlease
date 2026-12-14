@@ -8,14 +8,17 @@ Se construyó sobre el mockup de Figma Make (`../mockups/cliente`) y se conectó
 
 | Flujo | Cómo funciona |
 |---|---|
-| Registro e inicio de sesión | `POST /auth/register`, `POST /auth/login`; la sesión se restaura al reabrir la app |
+| Registro e inicio de sesión | `POST /auth/register`, `POST /auth/login`; con **Recordarme** la sesión se restaura al reabrir la app (localStorage), sin marcarla dura hasta cerrarla (sessionStorage) |
+| Dirección de entrega | Se escribe o se toma del GPS del dispositivo (coordenadas + referencia); queda guardada en el dispositivo |
 | Menú | `GET /products?only_available=true`: el cliente nunca ve productos agotados |
 | Búsqueda y categorías | `GET /products?q=...` y filtro por categoría |
-| Carrito y pago | Carrito local con totales; el pago está **simulado** (no hay cobro real) |
+| Carrito y pago | Carrito local con totales; al abrirlo o al pagar se revisa el menú y se sacan los productos agotados con un aviso. El pago está **simulado** (no hay cobro real) |
 | Pedido | `POST /orders` calcula el total en el servidor y genera el código de entrega |
-| Seguimiento | Consulta `GET /orders/{id}` cada 4 s; botón "Avanzar estado (demo)" reemplaza al panel del local y al repartidor |
+| Seguimiento | Consulta `GET /orders/{id}` cada 4 s; el estado lo avanza el local desde su panel |
 | Código de entrega y evaluación | Código de 4 dígitos desde la API; `POST /orders/{id}/rating` solo si el pedido fue entregado |
 | Historial | `GET /orders` separa pedidos en curso y entregados |
+| Sin conexión | Franja "Sin conexión" mientras el dispositivo no tiene red (eventos `online`/`offline`) |
+| Panel del local | La cuenta del personal (`is_staff`) abre un panel web: pedidos por estado (`GET /local/orders`, refresco cada 5 s), botón para avanzar cada pedido y disponibilidad del menú |
 
 ## Ejecutar en local
 

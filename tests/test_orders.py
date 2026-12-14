@@ -85,18 +85,19 @@ def test_flujo_pedido_completo():
 
     # no se puede evaluar antes de la entrega ni saltar estados
     assert client.post(f"/orders/{pedido['id']}/rating", headers=headers, json={"rating": 5}).status_code == 400
-    assert client.patch(f"/orders/{pedido['id']}/status", headers=headers, json={"status": "delivered"}).status_code == 400
+    local = cuenta_local()
+    assert client.patch(f"/orders/{pedido['id']}/status", headers=local, json={"status": "delivered"}).status_code == 400
 
-    # el pedido avanza por los 5 estados
+    # el local avanza el pedido por los 5 estados desde su panel
     for estado in ["preparing", "ready", "on_the_way", "delivered"]:
-        assert client.patch(f"/orders/{pedido['id']}/status", headers=headers, json={"status": estado}).json()["status"] == estado
+        assert client.patch(f"/orders/{pedido['id']}/status", headers=local, json={"status": estado}).json()["status"] == estado
 
     r = client.post(f"/orders/{pedido['id']}/rating", headers=headers, json={"rating": 5, "comment": "Rico"})
     assert r.json()["rating"] == 5
     assert len(client.get("/orders", headers=headers).json()) == 1
 
 
-def test_cambiar_estado_requiere_sesion_y_ser_dueno():
+def test_solo_el_local_cambia_el_estado_de_un_pedido():
     headers = registrar("estado@correo.cl")
     producto = client.get("/products", params={"only_available": True}).json()[0]["id"]
     pedido = client.post("/orders", headers=headers, json={
@@ -105,12 +106,23 @@ def test_cambiar_estado_requiere_sesion_y_ser_dueno():
 
     # sin sesion no se puede avanzar el pedido
     assert client.patch(url, json={"status": "preparing"}).status_code == 401
-    # otro usuario no puede avanzar un pedido ajeno
+    # ningun cliente puede avanzarlo: ni otro usuario ni el propio dueno
     intruso = registrar("intruso@correo.cl")
-    assert client.patch(url, headers=intruso, json={"status": "preparing"}).status_code == 404
-    # el pedido sigue igual y su dueno si puede avanzarlo
+    assert client.patch(url, headers=intruso, json={"status": "preparing"}).status_code == 403
+    assert client.patch(url, headers=headers, json={"status": "preparing"}).status_code == 403
+    # el pedido sigue igual y la cuenta del local si puede avanzarlo
     assert client.get(f"/orders/{pedido['id']}", headers=headers).json()["status"] == "received"
-    assert client.patch(url, headers=headers, json={"status": "preparing"}).json()["status"] == "preparing"
+    assert client.patch(url, headers=cuenta_local(), json={"status": "preparing"}).json()["status"] == "preparing"
+
+
+def test_direccion_en_blanco_se_rechaza():
+    headers = registrar("direccion@correo.cl")
+    producto = client.get("/products", params={"only_available": True}).json()[0]["id"]
+    r = client.post("/orders", headers=headers, json={"items": [{"product_id": producto, "quantity": 1}], "address": "    "})
+    assert r.status_code == 422
+    # los espacios sobrantes se recortan al guardar
+    r = client.post("/orders", headers=headers, json={"items": [{"product_id": producto, "quantity": 1}], "address": "  Calle 1  "})
+    assert r.status_code == 201 and r.json()["address"] == "Calle 1"
 
 
 # Regression: ISSUE-001 — registro concurrente con el mismo correo respondia 500 en vez de 409
@@ -141,3 +153,51 @@ def test_registro_concurrente_mismo_correo_responde_409():
     assert r.status_code == 409
     # la API sigue funcionando despues del choque
     assert client.post("/auth/register", json={"name": "Otra", "email": "despues@correo.cl", "password": "secreto123"}).status_code == 201
+
+
+def cuenta_local():
+    """Cuenta del personal del local (en produccion se crea con STAFF_EMAIL/STAFF_PASSWORD)."""
+    from app.models import User
+    from app.security import hash_password, new_token
+    with TestSession() as db:
+        user = User(name="Don Tito", email=f"local-{new_token()[:8]}@correo.cl",
+                    password_hash=hash_password("secreto123"), token=new_token(), is_staff=True)
+        db.add(user)
+        db.commit()
+        return {"Authorization": f"Bearer {user.token}"}
+
+
+def test_panel_del_local_ve_y_avanza_pedidos_de_todos_los_clientes():
+    producto = client.get("/products", params={"only_available": True}).json()[0]["id"]
+    ana, beto = registrar("ana.panel@correo.cl"), registrar("beto.panel@correo.cl")
+    p_ana = client.post("/orders", headers=ana, json={"items": [{"product_id": producto, "quantity": 2}], "address": "Calle A 1", "note": "sin cebolla"}).json()
+    p_beto = client.post("/orders", headers=beto, json={"items": [{"product_id": producto, "quantity": 1}], "address": "Calle B 2"}).json()
+    local = cuenta_local()
+
+    # el panel lista los pedidos de todos los clientes, con el nombre de quien pidio
+    r = client.get("/local/orders", headers=local)
+    assert r.status_code == 200
+    por_id = {o["id"]: o for o in r.json()}
+    assert {p_ana["id"], p_beto["id"]} <= set(por_id)
+    assert por_id[p_ana["id"]]["customer_name"] == "Camila Soto" and por_id[p_ana["id"]]["note"] == "sin cebolla"
+
+    # filtro por estado
+    en_preparacion = client.get("/local/orders", headers=local, params={"status": "preparing"}).json()
+    assert all(o["status"] == "preparing" for o in en_preparacion)
+
+    # el local avanza el pedido de un cliente; el cliente lo ve actualizado
+    r = client.patch(f"/orders/{p_beto['id']}/status", headers=local, json={"status": "preparing"})
+    assert r.status_code == 200 and r.json()["status"] == "preparing"
+    assert client.get(f"/orders/{p_beto['id']}", headers=beto).json()["status"] == "preparing"
+    # el local tambien respeta el orden de los estados
+    assert client.patch(f"/orders/{p_beto['id']}/status", headers=local, json={"status": "delivered"}).status_code == 400
+
+
+def test_panel_del_local_no_es_accesible_para_clientes():
+    assert client.get("/local/orders").status_code == 401
+    assert client.get("/local/orders", headers=registrar("curioso.panel@correo.cl")).status_code == 403
+
+
+def test_me_indica_si_la_cuenta_es_del_local():
+    assert client.get("/auth/me", headers=registrar("rol.cliente@correo.cl")).json()["is_staff"] is False
+    assert client.get("/auth/me", headers=cuenta_local()).json()["is_staff"] is True
