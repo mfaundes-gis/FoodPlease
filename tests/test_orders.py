@@ -111,3 +111,33 @@ def test_cambiar_estado_requiere_sesion_y_ser_dueno():
     # el pedido sigue igual y su dueno si puede avanzarlo
     assert client.get(f"/orders/{pedido['id']}", headers=headers).json()["status"] == "received"
     assert client.patch(url, headers=headers, json={"status": "preparing"}).json()["status"] == "preparing"
+
+
+# Regression: ISSUE-001 — registro concurrente con el mismo correo respondia 500 en vez de 409
+# Found by /qa on 2026-12-14
+# Report: .gstack/qa-reports/run-20261214T012327Z/qa-report-foodplease-2026-12-14.md
+def test_registro_concurrente_mismo_correo_responde_409():
+    from sqlalchemy import event
+    from sqlalchemy.orm import Session
+
+    from app.models import User
+
+    # Simula a otra peticion que crea la misma cuenta justo despues de que este
+    # registro comprobo que el correo estaba libre y antes de guardarlo.
+    ya_corrio = []
+
+    def otra_peticion_gana(session, flush_context, instances):
+        if not ya_corrio and any(isinstance(o, User) and o.email == "carrera@correo.cl" for o in session.new):
+            ya_corrio.append(True)
+            with TestSession() as otra:
+                otra.add(User(name="Otra", email="carrera@correo.cl", password_hash="x$y"))
+                otra.commit()
+
+    event.listen(Session, "before_flush", otra_peticion_gana)
+    try:
+        r = client.post("/auth/register", json={"name": "Camila", "email": "carrera@correo.cl", "password": "secreto123"})
+    finally:
+        event.remove(Session, "before_flush", otra_peticion_gana)
+    assert r.status_code == 409
+    # la API sigue funcionando despues del choque
+    assert client.post("/auth/register", json={"name": "Otra", "email": "despues@correo.cl", "password": "secreto123"}).status_code == 201

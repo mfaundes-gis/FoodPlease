@@ -10,6 +10,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import Base, SessionLocal, engine, get_db
@@ -198,7 +199,13 @@ def register(data: UserRegister, db: Session = Depends(get_db)):
     user = User(name=data.name, email=email, phone=data.phone,
                 password_hash=hash_password(data.password), token=new_token())
     db.add(user)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Otra peticion creo la misma cuenta entre la comprobacion y el guardado
+        # (por ejemplo, doble clic en "Crear cuenta"): la base lo impide con UNIQUE.
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Ya existe una cuenta con ese correo")
     db.refresh(user)
     return AuthOut(token=user.token, user=user)
 
