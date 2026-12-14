@@ -9,7 +9,7 @@ from typing import List, Optional
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select
+from sqlalchemy import inspect, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -35,6 +35,18 @@ from app.seed import seed_menu
 
 Base.metadata.create_all(bind=engine)
 
+
+def add_missing_columns() -> None:
+    """create_all no agrega columnas nuevas a tablas que ya existen (por ejemplo,
+    una foodplease.db creada antes de S11). Agrega is_staff si falta."""
+    columns = {c["name"] for c in inspect(engine).get_columns("users")}
+    if "is_staff" not in columns:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE users ADD COLUMN is_staff BOOLEAN NOT NULL DEFAULT 0"))
+
+
+add_missing_columns()
+
 DELIVERY_FEE = 1290  # envio fijo (CLP)
 SERVICE_FEE = 410    # tarifa de servicio fija (CLP)
 # Orden en que avanza un pedido (igual que el stepper de la app)
@@ -43,10 +55,31 @@ STATUS_FLOW = ["received", "preparing", "ready", "on_the_way", "delivered"]
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Se ejecuta al iniciar: carga el menu de ejemplo si la base esta vacia."""
+    """Se ejecuta al iniciar: carga el menu de ejemplo y la cuenta del local."""
     with SessionLocal() as db:
         seed_menu(db)
+        ensure_staff_account(db)
     yield
+
+
+def ensure_staff_account(db: Session) -> None:
+    """Crea (o actualiza) la cuenta del personal del local desde variables de entorno.
+    Si STAFF_EMAIL o STAFF_PASSWORD no estan definidas, nadie puede modificar el menu
+    por la API (el menu de ejemplo sigue cargandose con seed.py)."""
+    email = os.getenv("STAFF_EMAIL", "").strip().lower()
+    password = os.getenv("STAFF_PASSWORD", "")
+    if not email or not password:
+        return
+    user = db.scalar(select(User).where(User.email == email))
+    if user is None:
+        user = User(name="Local", email=email)
+        db.add(user)
+    # La clave siempre se toma de la variable de entorno: si alguien registro antes
+    # ese correo como cliente, pierde el acceso y la cuenta queda en manos del local.
+    user.password_hash = hash_password(password)
+    user.token = new_token()
+    user.is_staff = True
+    db.commit()
 
 
 app = FastAPI(
@@ -81,6 +114,13 @@ def get_current_user(
         raise HTTPException(status_code=401, detail="Sesion invalida")
     return user
 
+def require_staff(user: User = Depends(get_current_user)) -> User:
+    """Dependencia: solo el personal del local puede modificar el menu. Cliente -> 403."""
+    if not user.is_staff:
+        raise HTTPException(status_code=403, detail="Solo el personal del local puede modificar el menu")
+    return user
+
+
 def get_product_or_404(product_id: int, db: Session) -> Product:
     """Busca un producto por id; si no existe responde 404."""
     product = db.get(Product, product_id)
@@ -104,7 +144,7 @@ def inicio():
 
 # Categorias
 @app.post("/categories", response_model=CategoryOut, status_code=201, tags=["categorias"])
-def create_category(data: CategoryCreate, db: Session = Depends(get_db)):
+def create_category(data: CategoryCreate, db: Session = Depends(get_db), staff: User = Depends(require_staff)):
     existing = db.scalar(select(Category).where(Category.name == data.name))
     if existing:
         raise HTTPException(status_code=409, detail="Ya existe una categoria con ese nombre")
@@ -123,7 +163,7 @@ def list_categories(db: Session = Depends(get_db)):
 # Productos: CRUD completo
 # CREATE
 @app.post("/products", response_model=ProductOut, status_code=201, tags=["productos"])
-def create_product(data: ProductCreate, db: Session = Depends(get_db)):
+def create_product(data: ProductCreate, db: Session = Depends(get_db), staff: User = Depends(require_staff)):
     check_category_exists(data.category_id, db)
     product = Product(**data.model_dump())
     db.add(product)
@@ -161,7 +201,7 @@ def get_product(product_id: int, db: Session = Depends(get_db)):
 
 # UPDATE (reemplazo completo)
 @app.put("/products/{product_id}", response_model=ProductOut, tags=["productos"])
-def update_product(product_id: int, data: ProductCreate, db: Session = Depends(get_db)):
+def update_product(product_id: int, data: ProductCreate, db: Session = Depends(get_db), staff: User = Depends(require_staff)):
     product = get_product_or_404(product_id, db)
     check_category_exists(data.category_id, db)
     for field, value in data.model_dump().items():
@@ -173,7 +213,7 @@ def update_product(product_id: int, data: ProductCreate, db: Session = Depends(g
 
 # UPDATE (parcial)
 @app.patch("/products/{product_id}/availability", response_model=ProductOut, tags=["productos"])
-def change_availability(product_id: int, data: ProductAvailability, db: Session = Depends(get_db)):
+def change_availability(product_id: int, data: ProductAvailability, db: Session = Depends(get_db), staff: User = Depends(require_staff)):
     product = get_product_or_404(product_id, db)
     product.available = data.available
     db.commit()
@@ -183,7 +223,7 @@ def change_availability(product_id: int, data: ProductAvailability, db: Session 
 
 # DELETE
 @app.delete("/products/{product_id}", status_code=204, tags=["productos"])
-def delete_product(product_id: int, db: Session = Depends(get_db)):
+def delete_product(product_id: int, db: Session = Depends(get_db), staff: User = Depends(require_staff)):
     product = get_product_or_404(product_id, db)
     db.delete(product)
     db.commit()

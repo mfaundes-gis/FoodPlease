@@ -34,19 +34,19 @@ fastapi dev app/main.py        # o: uvicorn app.main:app --reload
 Abrir http://127.0.0.1:8000/docs → endpoint → *Try it out* → *Execute*.
 Orden sugerido: crear una categoría (`POST /categories`) y luego productos.
 
-Pruebas: `pip install pytest` y `python -m pytest -v` (6 pruebas: CRUD, validaciones, usuarios, flujo completo de pedido y permisos)
+Pruebas: `pip install pytest` y `python -m pytest -v` (9 pruebas: CRUD, validaciones, usuarios, flujo completo de pedido y permisos)
 
 ## Endpoints
 
 | Método | Ruta | Qué hace |
 |---|---|---|
-| POST / GET | `/categories` | Crear / listar categorías |
-| POST | `/products` | Crear producto |
+| POST / GET | `/categories` | Crear (solo personal del local) / listar categorías |
+| POST | `/products` | Crear producto (solo personal del local) |
 | GET | `/products` | Listar (`q`, `category_id`, `only_available`, `skip`, `limit`) |
 | GET | `/products/{id}` | Obtener uno |
-| PUT | `/products/{id}` | Reemplazar |
-| PATCH | `/products/{id}/availability` | Marcar disponible / agotado |
-| DELETE | `/products/{id}` | Eliminar |
+| PUT | `/products/{id}` | Reemplazar (solo personal del local) |
+| PATCH | `/products/{id}/availability` | Marcar disponible / agotado (solo personal del local) |
+| DELETE | `/products/{id}` | Eliminar (solo personal del local) |
 | POST | `/auth/register` · `/auth/login` | Crear cuenta / iniciar sesión (devuelve un token) |
 | GET | `/auth/me` | Datos del usuario con sesión |
 | POST | `/orders` | Crear pedido (requiere sesión; rechaza productos agotados; genera código de entrega) |
@@ -55,6 +55,11 @@ Pruebas: `pip install pytest` y `python -m pytest -v` (6 pruebas: CRUD, validaci
 | POST | `/orders/{id}/rating` | Evaluar un pedido entregado (1 a 5) |
 
 El token se envía como `Authorization: Bearer <token>`; en `/docs` se usa con el botón **Authorize**.
+
+**Personal del local:** leer el menú es público, pero crearlo, editarlo o borrarlo exige una cuenta con
+`is_staff`. Esa cuenta no se obtiene registrándose: la API la crea al iniciar con las variables
+`STAFF_EMAIL` y `STAFF_PASSWORD` (en local: `STAFF_EMAIL=... STAFF_PASSWORD=... fastapi dev app/main.py`).
+Si no están definidas, nadie puede modificar el menú por la API.
 Al iniciar con la base vacía se carga el menú de ejemplo (`app/seed.py`).
 
 ## Despliegue en la nube (S11)
@@ -64,6 +69,7 @@ Al iniciar con la base vacía se carga el menú de ejemplo (`app/seed.py`).
 1. render.com > New > **Blueprint** > elegir este repositorio (usa `render.yaml`).
 2. Esperar el deploy y abrir `https://<tu-servicio>.onrender.com/docs`.
 3. Variable `CORS_ORIGINS`: reemplazar `*` por la URL de Vercel cuando exista.
+4. Variables `STAFF_EMAIL` y `STAFF_PASSWORD`: cuenta del local para editar el menú (Environment > Add).
 
 **App web en Vercel** (ver `cliente-app/README.md`): Root Directory `cliente-app` y variable
 `VITE_API_URL` con la URL de Render.
@@ -88,5 +94,5 @@ Nota: en el plan gratuito SQLite se reinicia con cada deploy; el menú se recarg
 
 - Mover rutas a `app/routers/products.py` con `APIRouter`.
 - Tabla `locales` y relaciones (`relationship`).
-- Autenticación con roles: hoy solo el dueño avanza su pedido (botón demo) y crear/editar/borrar productos y categorías no pide sesión; falta un rol de local/repartidor.
+- Roles: ya existe el personal del local (`is_staff`) para el menú; falta un rol de repartidor y que el local avance pedidos (hoy solo el dueño del pedido, con el botón demo).
 - Migraciones con Alembic y PostgreSQL.

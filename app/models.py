@@ -35,6 +35,9 @@ class User(Base):
     phone = Column(String(30), nullable=False, default="")
     password_hash = Column(String(200), nullable=False)
     token = Column(String(64), unique=True)  # token de sesion simple
+    # Personal del local: puede modificar el menu. No se obtiene al registrarse;
+    # la cuenta se crea al iniciar la API con STAFF_EMAIL y STAFF_PASSWORD.
+    is_staff = Column(Boolean, nullable=False, default=False)
 
 
 class Order(Base):

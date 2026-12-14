@@ -15,3 +15,9 @@ services:
       # Despues del primer deploy, reemplazar "*" por la URL de Vercel.
       - key: CORS_ORIGINS
         value: "*"
+      # Cuenta del personal del local (unica que puede crear/editar/borrar el menu).
+      # sync: false -> el valor se escribe en el panel de Render, nunca en el repositorio.
+      - key: STAFF_EMAIL
+        sync: false
+      - key: STAFF_PASSWORD
+        sync: false
