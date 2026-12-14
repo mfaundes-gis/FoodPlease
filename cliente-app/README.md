@@ -43,6 +43,24 @@ npx cap add ios           # solo en Mac, luego: npx cap open ios
 La carpeta `android/` ya está generada en el repositorio. En el celular la app llama a la API por HTTPS,
 por eso `VITE_API_URL` debe apuntar a la URL pública de Render antes de hacer `npm run build`.
 
+### Generar la APK desde la terminal (WSL)
+
+La APK publicada en el release `v1.0-s11` se generó así. Gradle 8.11 necesita **Java 17 o 21**
+(el Java 25 que trae Android Studio no sirve para este proyecto):
+
+```bash
+VITE_API_URL=https://foodplease-api.onrender.com npm run build
+npx cap sync android
+cd android
+JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 ANDROID_HOME=$HOME/android-sdk ./gradlew assembleDebug
+# resultado: android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+`ANDROID_HOME` debe tener la licencia del SDK aceptada (`licenses/android-sdk-license`, se copia desde
+el SDK de Android Studio); Gradle descarga solo la plataforma 35 y las build-tools que falten.
+La APK es **debug** (firmada con la clave de desarrollo): se instala fuera de Google Play. Para publicarla
+en la tienda haría falta una firma release con una clave propia.
+
 ## Despliegue web (Vercel)
 
 1. Vercel > Add New Project > importar el repositorio.

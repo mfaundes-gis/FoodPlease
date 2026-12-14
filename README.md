@@ -3,6 +3,19 @@
 API REST con **FastAPI + SQLite (SQLAlchemy)**. Toma la estructura del ejemplo de clases
 (`Unidad 2/fastapi/main.py`, CRUD de items en MongoDB) y la adapta al menú de FoodPlease.
 
+## Probar la app
+
+| | Enlace |
+|---|---|
+| App web (Vercel) | https://foodplease-cliente.vercel.app |
+| API y documentación (Render) | https://foodplease-api.onrender.com/docs |
+| **App Android (APK)** | [Descargar FoodPlease-v1.0.apk](https://github.com/mfaundes-gis/FoodPlease/releases/latest/download/FoodPlease-v1.0.apk) · [ver release](https://github.com/mfaundes-gis/FoodPlease/releases/latest) |
+
+**Instalar la APK:** descargarla en el celular (Android 6.0 o superior), abrirla y permitir
+"instalar apps de origen desconocido" cuando Android lo pida. Es una compilación de prueba (debug),
+no publicada en Google Play. Usa la misma API de Render que la app web: la primera petición puede tardar
+cerca de un minuto si el servidor gratuito estaba dormido.
+
 ## Estructura
 
 ```
@@ -70,7 +83,8 @@ Al iniciar con la base vacía se carga el menú de ejemplo (`app/seed.py`).
 
 1. render.com > New > **Blueprint** > elegir este repositorio (usa `render.yaml`).
 2. Esperar el deploy y abrir `https://<tu-servicio>.onrender.com/docs`.
-3. Variable `CORS_ORIGINS`: reemplazar `*` por la URL de Vercel cuando exista.
+3. Variable `CORS_ORIGINS`: `*` (necesario para la APK, cuyo origen es `https://localhost`). Si se
+   restringe, debe incluir la URL de Vercel y `https://localhost`.
 4. Variables `STAFF_EMAIL` y `STAFF_PASSWORD`: cuenta del local para editar el menú (Environment > Add).
 
 **App web en Vercel** (ver `cliente-app/README.md`): Root Directory `cliente-app` y variable
