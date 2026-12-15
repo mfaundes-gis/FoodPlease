@@ -92,23 +92,3 @@ Al iniciar con la base vacía se carga el menú de ejemplo (`app/seed.py`).
 
 Nota: en el plan gratuito SQLite se reinicia con cada deploy; el menú se recarga solo, los usuarios y pedidos no.
 
-## Conceptos de FastAPI para estudiar (aparecen en el código)
-
-1. `app = FastAPI(...)` – la aplicación. `app.main:app` = archivo `app/main.py`, variable `app`.
-2. Decoradores (`@app.get`, `@app.post`…) – unen URL + verbo HTTP con una función.
-3. Parámetros de ruta (`/products/{product_id}`) – con tipo `int`, FastAPI valida solo (422 si no es número).
-4. Parámetros de consulta con `Query(...)` – lo que va después de `?`.
-5. Cuerpo JSON validado con un modelo Pydantic (`data: ProductCreate`) – si falla, 422 automático.
-6. `response_model` + `from_attributes=True` – convierte el objeto SQLAlchemy en JSON.
-7. `status_code` – 201 crear, 204 eliminar.
-8. `HTTPException` – errores propios (400, 404, 409).
-9. `Depends(get_db)` – inyección de dependencias: cada petición recibe su sesión y la cierra al terminar.
-10. Sesión SQLAlchemy: `db.add` → `db.commit` → `db.refresh`; `db.get`, `select(...)`, `db.delete`.
-11. `app.dependency_overrides` – en las pruebas se cambia la BD real por una en memoria.
-
-## Próximos pasos de aprendizaje
-
-- Mover rutas a `app/routers/products.py` con `APIRouter`.
-- Tabla `locales` y relaciones (`relationship`).
-- Roles: el personal del local (`is_staff`) administra el menú y avanza los pedidos desde su panel; falta un rol de repartidor (hoy el local marca "En camino" y "Entregado").
-- Migraciones con Alembic y PostgreSQL.
